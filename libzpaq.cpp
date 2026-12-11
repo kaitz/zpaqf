@@ -555,7 +555,7 @@ void AES_CTR::encrypt(U32 s0, U32 s1, U32 s2, U32 s3, unsigned char* ct) {
     (Te4_3[byte(t3, 3)]) ^
     (Te4_2[byte(t0, 2)]) ^
     (Te4_1[byte(t1, 1)]) ^
-    (Te4_0[byte(t2, 0)]) ^ 
+    (Te4_0[byte(t2, 0)]) ^
     rk[3];
   STORE32H(s3, ct+12);
 }
@@ -2056,7 +2056,7 @@ void Predictor::update0(int y) {
         assert(0);
     }
     cp+=compsize[cp[0]];
-    assert(cp>=&z.header[7] && cp<&z.header[z.cend] 
+    assert(cp>=&z.header[7] && cp<&z.header[z.cend]
            && cp<&z.header[z.header.isize()-8]);
   }
   assert(cp[0]==NONE);
@@ -2714,7 +2714,7 @@ Compiler::Compiler(const char* in_, int* args_, ZPAQL& hz_, ZPAQL& pz_,
   state=0;
   hz.clear();
   pz.clear();
-  hz.header.resize(68000); 
+  hz.header.resize(68000);
 
   // Compile the COMP section of header
   rtoken("comp");
@@ -3122,7 +3122,7 @@ Group 00111xxx where xxx is:
   101 = not used
   110 = not used
   111 = unconditional jump (n = -128 to 127, relative to next opcode)
-  
+
 Group 1xxxxsss where xxxx is:
   0000 = a += sss (add, subtract, multiply, divide sss to a)
   0001 = a -= sss
@@ -6621,7 +6621,7 @@ LZBuffer::LZBuffer(StringBuffer& inbuf, int args[], const unsigned* sap):
     maxLiteral(BUFSIZE/4),
     lookahead(args[6]),
     h1(0), h2(0),
-    bucket((1<<args[4])-1), 
+    bucket((1<<args[4])-1),
     shift1(minMatch>0 ? (args[5]-1)/minMatch+1 : 1),
     shift2(minMatch2>0 ? (args[5]-1)/minMatch2+1 : 0),
     minMatchBoth(MAX(minMatch, minMatch2+lookahead)+4),
@@ -6861,7 +6861,7 @@ void LZBuffer::write_match(unsigned len, unsigned off) {
     putb(off>>rb, lo); // q
   }
 
-  // x[2]:len[6] off[x-1] 
+  // x[2]:len[6] off[x-1]
   else {
     assert(level==2);
     assert(minMatch>=1 && minMatch<=64);
@@ -6915,9 +6915,9 @@ class WBPE: public libzpaq::Reader {
     int count;
     unsigned char s[LEN+1];  // length in first byte
   };
-  
+
   Element dict2[256];
-  
+
   bool less(const Element& a, const Element& b) {
   for (int i=1; i<=a.s[0] && i<=b.s[0]; ++i) {
     int ac=chartype(a.s[i]), bc=chartype(b.s[i]);
@@ -6936,7 +6936,7 @@ class WBPE: public libzpaq::Reader {
     if (len>LEN) len=len;
     if (len<1) return;
     if (!s) return;
-  
+
     // Compute hash
     unsigned int h=0;
     for (int i=0; i<len; ++i) {
@@ -6944,7 +6944,7 @@ class WBPE: public libzpaq::Reader {
       h*=773;
     }
     h&=N-1;
-  
+
     // Look for s in t. If found then increment count. If not found then
     // insert in first of 4 empty slots. If full then give up.
     for (int i=0; i<4; ++i) {
@@ -6962,7 +6962,7 @@ class WBPE: public libzpaq::Reader {
   }
     Hashtable():t(N) {}
   };
-  
+
   void fill();  // encode to buf
 
   // write 1 byte
@@ -6971,7 +6971,7 @@ class WBPE: public libzpaq::Reader {
     buf[wpos++]=c;
     outpos++;
   }
-  
+
   // words are strings of the same chartype
   int chartype(int c) {
     c&=255;
@@ -6982,14 +6982,14 @@ class WBPE: public libzpaq::Reader {
     if (c>='0' && c<='9') return 256;  // digit
     return c;  // punctuation
   }
-  
+
   // Upper case?
   int isupper(int c) {
     return c>='A' && c<='Z';
   }
-  
+
   enum {TEXT=256, ESC, CAP, UPPER};  // decoding states
-  
+
   // Compare s[0..len-1] and t[0..len-1]. If equal return TEXT.
   // If equal except case of first byte then return CAP.
   // If equal except case of all bytes is opposite then return UPPER.
@@ -7004,7 +7004,7 @@ class WBPE: public libzpaq::Reader {
         return ESC;
     return UPPER;
   }
-  
+
   // Decode c in dict[dn][3] to out where out[0] is current length
   // dict[i][0..2] means that dict[i][0] decodes recursively to
   // the byte pair dict[i][1], dict[i][2]. If no dict[i][0] matches
@@ -7018,7 +7018,7 @@ class WBPE: public libzpaq::Reader {
     }
     else
       out[++out[0]]=c;
-  }   
+  }
 
 public:
   WBPE(StringBuffer& inbuf, int args[], const unsigned* sap=0);
@@ -7075,7 +7075,7 @@ void WBPE::build() {
   unsigned char s[LEN+1]={0};  // input buffer
   int len=0;    //length of s in 0..LEN
   int n1[256]={0};  // char count
-  
+
   // Pass 1, building dictionary...
   while (inpos<n) {
     c=in[inpos++];
@@ -7275,7 +7275,7 @@ outPropsSize -
   LZMA Encoder will use defult values for any parameter, if it is
   -1  for any from: level, loc, lp, pb, fb, numThreads
    0  for dictSize
-  
+
 level - compression level: 0 <= level <= 9;
 
   level dictSize algo  fb
@@ -7289,7 +7289,7 @@ level - compression level: 0 <= level <= 9;
     7:    32 MB   1    64
     8:    64 MB   1    64
     9:    64 MB   1    64
- 
+
   The default value for "level" is 5.
 
   algo = 0 means fast method
@@ -7353,7 +7353,7 @@ class LZMA: public libzpaq::Reader {
   StringBuffer sout; // set dictSize
   int lc,lp,pb,fb;
   bool wpfail;
-  
+
   void CompressLZMA();  // encode to buf
 
 public:
@@ -7418,7 +7418,7 @@ LZMA::LZMA(StringBuffer& inbuf, int args[], const unsigned* sap):
       while ((wc=wbpe.read((char*)rb.data(), bs))>0) {
           if ((wpbuf.size()+wc)>=n) { // fail if larger then input
               wpfail=true;
-              break; 
+              break;
           }
           wpbuf.write((char*)rb.data(), wc);
       }
@@ -7436,7 +7436,7 @@ LZMA::LZMA(StringBuffer& inbuf, int args[], const unsigned* sap):
 void LZMA::CompressLZMA() {
   size_t propsSize=LZMA_PROPS_SIZE;
   size_t destLen=dictSize; // should be n
-  
+
   sout.write(0, 1); // alloc dictSize
   sout.resize(0);
   outb=sout.data();
@@ -7445,7 +7445,7 @@ void LZMA::CompressLZMA() {
     &in[0], n,
     &outb[0], &propsSize,
     level, dictSize, lc, lp, pb, fb, -1);
-  
+
   assert(propsSize==LZMA_PROPS_SIZE);
   if (res==SZ_ERROR_MEM) error("LZMA - Memory allocation error");
   else if (res==SZ_ERROR_PARAM) error("LZMA - Incorrect paramater");
@@ -7458,7 +7458,7 @@ void LZMA::CompressLZMA() {
   if (wpfail) outb[4+LZMA_PROPS_SIZE]=1;                    // set WBPE to failed state for ZPAQL model
   sout.resize(propsSize+4+destLen);
   wpos=sout.size();
-  // This should not happen. 
+  // This should not happen.
   // Fail if already compressed data is selected for compression in the model selection.
   // Model has memory up to dictSize size and decompression will fail.
   // Essentially the same as SZ_ERROR_OUTPUT_EOF
@@ -7504,9 +7504,9 @@ std::string makeConfig(const char* method, int args[]) {
   const bool dotext = args[1] == 10;
   const bool dobmp8 = args[1] == 11;
   const bool dopgm = args[1] == 12;
-#ifdef GPL  
+#ifdef GPL
   const bool wbpe = args[1] == 13;
-#endif  
+#endif
   const bool lzma = args[1] == 14;
 
   if (lzma) {
@@ -7516,9 +7516,9 @@ std::string makeConfig(const char* method, int args[]) {
       if (args[4]>4 || args[4]<0) args[4]=0;    // lp 0-4
       if (args[5]>4 || args[5]<0) args[5]=2;    // pb 0-4
       if (args[6]>273 || args[6]<0) args[6]=32; // fb 5-273
-#ifdef GPL 
+#ifdef GPL
       if (args[7]>2 )               args[7]=0;  // doe8|wbpe
-#else      
+#else
       if (args[7]>1 )               args[7]=0;  // doe8
 #endif
       args[2]=args[2]*4+args[7]; // level*2+doe8|wbpe
@@ -7783,7 +7783,7 @@ std::string makeConfig(const char* method, int args[]) {
       "                        a=r 8 a<c                          (r[14] = r[8] < r[10])\n"
       "                        if                                 (if (r[14])) \n"
       "                            a= 1 r=a 14 a=r 13 a|= 9 r=a 13 a= 1 r=a 15 ( r[13] |= 9, r[15] = 1)\n"
-      "                            a=c r=a 7 a=d b=r 28 a-=b d=a   (r[7] = r[10], r[11] -= r[28])\n"      
+      "                            a=c r=a 7 a=d b=r 28 a-=b d=a   (r[7] = r[10], r[11] -= r[28])\n"
       "                        else                                (else r[7] -= r[10], r[8] -= r[10])\n"
       "                            a=0 r=a 14 a=r 7 a-=c r=a 7 a=r 8 a-=c r=a 8\n"
       "                        endif\n"
@@ -8034,7 +8034,7 @@ std::string makeConfig(const char* method, int args[]) {
       "          forever\n"
       "        endif\n";
 #ifdef GPL
-    } else if (args[2]&2) {  
+    } else if (args[2]&2) {
     pcomp+=
      "         a=r 38 a== 1 ifl b=0 d=r 20        (WBPE failed, just output to file)\n"
       "        do     \n"
@@ -8178,7 +8178,7 @@ std::string makeConfig(const char* method, int args[]) {
       "    endif   \n"
       "    halt\n"
       "end";
-#endif  
+#endif
   } else if (dobmp8 || dopgm ){
      hdr="comp 17 17 0 3 19 (hh hm ph pm n)\n"
           "0 const 160\n"
@@ -8193,7 +8193,7 @@ std::string makeConfig(const char* method, int args[]) {
           "9 cm 20 255\n"
           "10 cm 20 255\n"
           "11 cm 11 255\n"
-          
+
           "12 mix 16  0 12 16 255\n"
           "13 mix 11  0 13 20 255\n"
           "14 mix2 0 12 13 40 0\n"
@@ -8201,10 +8201,10 @@ std::string makeConfig(const char* method, int args[]) {
           "16 mix2 0 14 15 40 0\n"
           "17 sse 16 16  8 255\n"
           "18 mix2 8 16 17 40 255\n"
-          
+
           "hcomp\n"
           "  *c=a (save in rotating buffer)\n";
-        
+
     if (dopgm)
      hdr+=" a=c a== 0 if\n"
           "   a= 2 r=a 20\n"
@@ -8217,7 +8217,7 @@ std::string makeConfig(const char* method, int args[]) {
           "       r=a 19\n"
           "     endif\n"
           "   a=r 19 a==c if b=c a=*b a<<= 8 b-- a+=*b r=a 0 endif (r0=w)\n";
-    else 
+    else
      hdr+="  a=r 19 a== 0 if\n"
           "    a=c a== 4 if\n"
           "        a= 3 r=a 20 (header)\n"
@@ -8264,19 +8264,19 @@ std::string makeConfig(const char* method, int args[]) {
           "  a=r 2 a*=a b=a a=r 3 a*=a a+=b b=a a=r 4 a*=a a+=b b=a a=r 5 a*=a a+=b b=a a=r 6 a*=a a/= 4 b<>a a-=b a>>= 2 r=a 7 (r7=var)\n"
           "  a=r 6 a>>= 2 r=a 6 (r6>>=2)\n"
           "  a=c a++ b=r 0 a-=b a-=b b=a a=*b r=a 8 (r8=buf(w*2))\n"
-          
+
           "  b=c a=*b r=a 9 (r9=buf(1))\n"
           "  b=c b-- a=*b r=a 10 (r10=buf(2))\n"
           "  a=c a-= 3 b=a a=*b r=a 12 (r12=buf(4))\n"
-          
+
           "  a=c a+= 2 b=r 0 a-=b a-=b b=a a=*b r=a 14 (r14=buf(w*2-2))\n"
           "  a=c a+= 1 b=r 0 a-=b a-=b b=a a=*b r=a 15 (r15=buf(w*2-1))\n"
           "  a=c a-= 1 b=r 0 a-=b a-=b b=a a=*b r=a 16 (r16=buf(w*2+2))\n"
           "  a=c b=r 0 a-=b b=a a=*b r=a 17 (r17=buf(w+1))\n"
           "  a=c a+= 3 b=r 0 a-=b b=a a=*b r=a 18 (r18=buf(w-2))\n"
-          
+
           "  d=0 do *d=0 d++ a=d a< 12 while\n"
-          
+
           "  d=0 a=r 2 b=r 3 a+=b a>>= 3 hashd a=r 9 a>>= 4 hashd a=r 10 a>>= 4 hashd ( =(buf(1)+buf(w))>>3, buf(1)>>4, buf(2)>>4 ) \n"
           "  d++\n"
           "  a=r 3 b=r 4 a-=b b=r 2 a+=b hashd d++\n"
@@ -8285,20 +8285,20 @@ std::string makeConfig(const char* method, int args[]) {
           "  a=r 9 b=r 18 a-=b b=r 5 a+=b hashd a=r 8 hashd d++\n"
           "  a=r 3 b=r 15 a-=b b=r 5 a+=b hashd a=r 8 hashd d++\n"
           "  a=r 6 a>>= 1 hashd a=r 8 hashd d++\n"
-          
+
           "  b=r 17 a=r 9 a-=b b=r 3 a+=b hashd d++\n"
           "  a=r 9 hashd a=r 10 hashd d++\n"
           "  a=r 2 hashd a=r 9 hashd a=r 10 hashd d++\n"
           "  a=r 3 hashd a=r 9 hashd a=r 10 hashd d++\n"
           "  a=r 3 hashd a=r 9 hashd d++\n"
-          
+
           "  d= 12\n"
           "  a=r 9 b=r 2 a-=b b=r 3 a+=b a<<= 9 *d=a (mix W-WW+N)\n"
           "  d++\n"
           "  a=r 2 a>>= 6 a<<= 9 *d=a (mix, high 2 bits of buf(1))\n"
-          
+
           "  d++ d++ d++ d++\n"
-          
+
           "  a=r 3 b=r 2 a+=b a<<= 9 *d=a (sse)\n"
           "  c++\n"
           "  halt\n"
@@ -8325,7 +8325,7 @@ std::string makeConfig(const char* method, int args[]) {
           "  11 icm "+itos(15+ blev)+"\n"
           "  12 icm "+itos(15+ blev)+"\n"
           "  13 icm "+itos(14+ blev)+"\n";
-    if (dobrackets==true)   
+    if (dobrackets==true)
      hdr+="  14 icm "+itos(14+ blev)+"\n"
           "  15 icm "+itos(15+ blev)+"\n"
           "  16 icm "+itos(15+ blev)+"\n"
@@ -8344,7 +8344,7 @@ std::string makeConfig(const char* method, int args[]) {
           "  19 mix2 0 17 18 24 0\n"
           "  20 sse 18 19 32 255\n"
           "  21 mix2 0 19 20 16 0\n";
-    
+
      hdr+="hcomp\n"
           "  b=a a=c a== 0 ifl\n"
           /*"    (fill 2 bit char map[256])\n"*/
@@ -8441,7 +8441,7 @@ std::string makeConfig(const char* method, int args[]) {
           "      a== 62 if a=r 3 a> 0 if a-- r=a 3 endif endif)\n"
           "      b=c a=r 3 hash *d=a b-- a=*b hashd a=r 1 a>>= 2 a&= 255 hashd\n"
           "      a=r 8 hashd                                                           ( hash(bracketcount,byte,(b2stream>>2)&255),firstchar )\n";
-    
+
      hdr+="  d++ a=r 2 a<<= 2 b=r 1 b<>a a&= 3 a+=b a*= 191 b=*c a+=b *d=a a=r 6 hashd ( hash(((words<<2)+(b2stream&3))*191+byte,word0) )\n"
           "  d++ a=*c a== 10 if (column)\n"
           "      a=0 r=a 4 (r=a 14) b=c b-- a=*b a== 10 if a=0 r=a 5 r=a 3 endif\n"
@@ -8460,7 +8460,7 @@ std::string makeConfig(const char* method, int args[]) {
           "end\n";
           return hdr;
   }
-  
+
   if (dobmp || doppm) {
     // 24 bit image model
     int blev = std::min(4,args[0])+1;
@@ -8508,7 +8508,7 @@ std::string makeConfig(const char* method, int args[]) {
     else
      hdr+="   c=0 a= 255 r=a 0 a= 2 r=a 20\n"
           "  endif\n";
-  
+
     if (dobmp)
      hdr+="  a=c a== 3 if\n"
           "    b=0 a=*b\n"
@@ -8556,7 +8556,7 @@ std::string makeConfig(const char* method, int args[]) {
           "    endif\n"
           "endif\n"
         "endif\n";
-  
+
      hdr+="  a=c a%= 3 r=a 1 (r1=color)\n"
           "  b=c b-- b-- a=*b r=a 2 (r2=buf(3))\n"
           "  a=c a++ b=r 0 a-=b b=a a=*b r=a 3 (r3=buf(w))\n"
@@ -8566,7 +8566,7 @@ std::string makeConfig(const char* method, int args[]) {
           "  a=r 2 a*=a b=a a=r 3 a*=a a+=b b=a a=r 4 a*=a a+=b b=a a=r 5 a*=a a+=b b=a a=r 6 a*=a a/= 4 b<>a a-=b a>>= 2 r=a 7 (r7=var)\n"
           "  a=r 6 a>>= 2 r=a 6 (r6>>=2)\n"
           "  a=r 7 a+= 255 d=a a=*d r=a 8 (r8=logvar)\n"
-          
+
           "  b=c a=*b r=a 9 (r9=buf(1))\n"
           "  b=c b-- a=*b r=a 10 (r10=buf(2))\n"
           "  a=c a-= 5 b=a a=*b r=a 12 (r12=buf(6))\n"
@@ -8576,9 +8576,9 @@ std::string makeConfig(const char* method, int args[]) {
           "  a=c a-= 5 b=r 0 a-=b a-=b b=a a=*b r=a 16 (r16=buf(w*2+6))\n"
           "  a=c b=r 0 a-=b b=a a=*b r=a 17 (r17=buf(w+1))\n"
           "  a=c a+= 3 b=r 0 a-=b b=a a=*b r=a 18 (r18=buf(w-2))\n"
-          
+
           "  d=0 do *d=0 d++ a=d a< 12 while\n"
-          
+
           "  d=0 a=r 2 b=r 3 a+=b a>>= 3 hashd a=r 9 a>>= 4 hashd a=r 10 a>>= 4 hashd ( =(buf(3)+buf(w))>>3, buf(1)>>4, buf(2)>>4 ) \n"
           "  d++\n"
           "  a=r 3 b=r 4 a-=b b=r 2 a+=b hashd d++\n"
@@ -8587,14 +8587,14 @@ std::string makeConfig(const char* method, int args[]) {
           "  a=r 9 b=r 18 a-=b b=r 5 a+=b hashd d++\n"
           "  a=r 3 b=r 15 a-=b b=r 5 a+=b hashd d++\n"
           "  a= 24 a*= 16 b=a a=r 8 a<<= 1 a&=b b=a a=r 6 a>>= 1 a|=b hashd d++\n"
-          
+
           "  b=r 17 a=r 9 a-=b b=r 3 a+=b hashd d++\n"
           "  a=r 9 hashd a=r 10 hashd d++\n"
           "  a=r 2 hashd a=r 9 hashd a=r 10 hashd d++\n"
           "  a=r 3 hashd a=r 9 hashd a=r 10 hashd d++\n"
           "  a=r 3 hashd a=r 9 hashd d++\n"
           "  d++\n"
-         
+
           "  d=0\n"
           "  do\n"
           "    a=r 1 hashd d++\n"
@@ -8603,16 +8603,16 @@ std::string makeConfig(const char* method, int args[]) {
           "  a=r 9 a>>= 4 a*= 3 b=r 1 a+=b a<<= 9 *d=a (mix)\n"
           "  d++\n"
           "  a=r 1 a<<= 9 *d=a (mix)\n"
-          
+
           "  d++ d++ d++ d++\n"
-          
+
           "  a=r 3 (b=r 4 a-=b) b=r 2 a+=b a>>= 3 a*= 3 b=r 1 a+=b a<<= 9 *d=a (sse)\n"
           "  c++\n"
           "  halt\n"
           "end\n";
     return hdr;
   }
-  
+
   // LZ77+Huffman, with or without E8E9
   if (level==1) {
     const int rb=args[0]>4 ? args[0]-4 : 0;
@@ -9024,7 +9024,7 @@ std::string makeConfig(const char* method, int args[]) {
   */;
   else
     error("Unsupported method");
-  
+
   // Build context model (comp, hcomp) assuming:
   // H[0..254] = contexts
   // H[255..511] = location of last byte i-255
@@ -9166,8 +9166,8 @@ std::string makeConfig(const char* method, int args[]) {
          if (v[0] == 's') hcomp += "  (SSE context)\n"; */
         hcomp+="d= "+itos(ncomp)+" *d=0 b=c a=0\n";
         if (v[0] == 's' && v[4]!=0) {
-            if (v[4]<256) hcomp+=" a= "+itos(v[4]&255)+" a+=b b=a a=0 "; 
-            else hcomp+="a= "+itos(v[4]/256)+" a<<= 8 a+= "+itos(v[4]&255)+" a+=b b=a a=0 "; 
+            if (v[4]<256) hcomp+=" a= "+itos(v[4]&255)+" a+=b b=a a=0 ";
+            else hcomp+="a= "+itos(v[4]/256)+" a<<= 8 a+= "+itos(v[4]&255)+" a+=b b=a a=0 ";
         }
         for (; v[1]>=16; v[1]-=8) {
           hcomp+="a<<= 8 a+=*b";
@@ -9184,11 +9184,11 @@ std::string makeConfig(const char* method, int args[]) {
           if (v[1] > 8){
           hcomp += " a= " + (itos((((1 << v[1]) - 1) - ((1 << (v[1] - v[3])) - 1))/ 256) );
           hcomp += " a<<= 8";
-          
+
           hcomp += " a+= " + (itos( (((1 << v[1]) - 1) - ((1 << (v[1] - v[3])) - 1)) & 255));
           hcomp += " b=a";
           }else  hcomp += " b= " + (itos((((1 << v[1]) - 1) - ((1 << (v[1] - v[3])) - 1)) ));
-          
+
           hcomp += " a=*c ";
           if (v[4]) hcomp += " a--";
           if (v[1] > 8)  hcomp += " a<<= " + itos(v[1] - 8);
@@ -9265,7 +9265,7 @@ std::string makeConfig(const char* method, int args[]) {
     }
     // Indirect o1/o2 context with or without n'th byte
     // n0,0,0,1,0: ICM, ISSE
-    // N0 0=ICM, 1=ISSE 
+    // N0 0=ICM, 1=ISSE
     //    =membits-N0 (0),
     // N1 indirect maskbits (0=32 reverse),
     // N2 indirect stream shift bits (0) (32=no indirect stream),
@@ -9289,7 +9289,7 @@ std::string makeConfig(const char* method, int args[]) {
         hcomp+="a= 255 a++ b=r 11 a+=b (offs) d=a a=*d a<<= ";
         if (v[5])   hcomp+="16 b=a a=r 12 ";
         else hcomp+="8 b=a a=r 12 ";
-        hcomp+=" a|=b *d=a (map[byte2]=(map[byte2]<<8)|byte1)\n"; 
+        hcomp+=" a|=b *d=a (map[byte2]=(map[byte2]<<8)|byte1)\n";
         hcomp+="a= 255 a++ b=r 12 a+=b (offs) d=a a=*d r=a 13 (r13=map[byte1])\n";
         isIndirect=true;
       }
@@ -9306,12 +9306,12 @@ std::string makeConfig(const char* method, int args[]) {
      if (level==4) hdr="comp 11 16 0 16 "; // wbpe
      else hdr="comp 11 16 0 0 ";
     }
-    
+
   }
   if (level==5) hcomp="hcomp \n"; // LZMA
 
   return hdr+itos(ncomp)+"\n"+comp+hcomp+"halt\n"+pcomp;
-  
+
 }
 
 // Compress from in to out in 1 segment in 1 block using the algorithm
@@ -9346,7 +9346,7 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
         if ((arg[2]&4)==4) files=1,arg[2]=arg[2]&3;
         type=arg[1]*4+arg[2];
     }
-    special = arg[3]; 
+    special = arg[3];
     info = arg[4];
   }
 
@@ -9464,7 +9464,7 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
         if (type>=810 && (type&1)==0 && (info&255)==0)    // BWT if highly compressible
             method+=","+itos(3+doe8)+"ci"+itos(1+((lowP<11?lowP-1:0)/2))+"s8,32,85";
         // LZMA
-        else if (doe8)                             // if input has been filtered then this will be worse              
+        else if (doe8)                             // if input has been filtered then this will be worse
             method+=",14,7,8,0,1,144,1";
         else if (lowP && type<500 && (info&255)<=240) {               // period data
            // different unique values
@@ -9498,7 +9498,7 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
                 method+=",14,7,8,0,0,128";
         else
             method+=",14,7,4,0,2,128";
-            
+
       }
     }
 
@@ -9523,10 +9523,10 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
                     c=p[i];
                     t[b2]=(t[b2]<<8)|c;
                     unsigned char r=(t[c]>>8)&255;
-            
+
                     t2[(b3<<8)+ b2]=(t2[(b3<<8)+b2]<<8)|c;
                     unsigned int s=(t2[(b2<<8)+c]>>8)&0xffff;
-            
+
                     if (c==r) m[c]++;
                     if (unsigned((b2<<8)+c)==s) m2[(b2<<8)+c]++;
                     b3=b2;
@@ -9545,7 +9545,7 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
                 if ((lgo1>8 && lgo2>=8) || (lgo1>=8 && lgo1>lgo2*2 && lgo2>6) )
                     doIndirect=true;
                    // printf("Indirect %d %d\n",lgo1,lgo2);
-                
+
                 // Test for brackets
          /* int br[256]={0};
           int bopen=0,bclose=0;
@@ -9608,7 +9608,7 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
             else method += "ci1,1,1,1,2a";
         }
         if (type&1) method+="m11,10,4,1";
-        else if (doe8==0) method+="m12,24,4"; 
+        else if (doe8==0) method+="m12,24,4";
         else if (doe8==4) method+="m12,30,4";
         else method+="m10,24,3";
       }
@@ -9651,12 +9651,12 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
     }
     // Slow CM with lots of models
     else {  // 5..9
-      if (special==IM24_BMP) 
+      if (special==IM24_BMP)
           method+=",8";    // 24 bit
       else if (special==IM24_PPM)
           method+=",9";    // 24 bit
       else if (special==IM8_BMP)
-          method+=",11";   // 8 bit bmp 
+          method+=",11";   // 8 bit bmp
       else if (special==IM1_PBM || special==IM1_BMP) // 1 bit
           method+=",c0.0.7." + itos(info-2+1000)+".255i2c0.0.15."+itos(info*2-2+1000)+".255i2m10,4,0";//?
       else if (special==IM4_BMP) // 4 bit
@@ -9775,7 +9775,7 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
     co.setInput(&lz);
     co.compress();
   }
-#ifdef GPL  
+#ifdef GPL
   else if (args[1]==13) {  // WBPE
     WBPE wbpe(*in, args);
     co.setInput(&wbpe);
