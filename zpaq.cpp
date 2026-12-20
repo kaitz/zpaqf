@@ -2855,10 +2855,10 @@ class WarcFile {
                             }
                             last_content_end=content_pos+content_size;
                             cl.size=content_size;
-                            int a=extm.GetExtension(ext);
+                            int ext_val=extm.GetExtension(ext);
                             cl.ext=FE_NONE;
-                            if (a!=-1) {
-                               cl.ext=extm.ExtType(a);
+                            if (ext_val!=-1) {
+                               cl.ext=extm.ExtType(ext_val);
                             }
                             content.push_back(cl);
                         }
@@ -2897,7 +2897,7 @@ namespace isofile {
 // Extensions SUSP is ignored
 //
 // Overall we need file start and end location inside iso file.
-
+#pragma pack(push, 1)
 typedef struct {uint8_t le[2];}        luint16;
 typedef struct {uint8_t be[2];}        buint16;
 typedef struct {uint8_t le[2], be[2];} duint16;
@@ -2957,6 +2957,7 @@ struct i9660_vd {
     char      app_reserved[512];
     char      reserved[653];
 };
+#pragma pack(pop)
 
 struct ISOfile {
     uint64_t start;
@@ -2978,7 +2979,26 @@ private:
     std::vector<ISOfile> isoF;
     uint64_t isoFiles;
     bool volterm;
-    std::list<int> filesectorlist;
+    std::list<uint32_t> filesectorlist;
+
+    void AddDirectoryExtent(uint32_t start_sector, uint32_t byte_size) {
+        if (start_sector == 0 || byte_size == 0) return;
+        uint32_t num_sectors = (byte_size + 2047u) / 2048u;
+        for (uint32_t i = 0; i < num_sectors; ++i) {
+            sectorl.insert(start_sector + i);
+        }
+    }
+    inline uint16_t ReadLE16(const uint8_t le[2]) {
+        return static_cast<uint16_t>(le[0])
+         | (static_cast<uint16_t>(le[1]) << 8);
+    }
+
+    inline uint32_t ReadLE32(const uint8_t le[4]) {
+        return static_cast<uint32_t>(le[0])
+         | (static_cast<uint32_t>(le[1]) << 8)
+         | (static_cast<uint32_t>(le[2]) << 16)
+         | (static_cast<uint32_t>(le[3]) << 24);
+    }
 public:    
     ISO9960Parser(FP in,ExtManager &extm, std::list<contentlist> &content);
     ~ISO9960Parser();
@@ -2996,8 +3016,8 @@ ISO9960Parser::ISO9960Parser(FP in, ExtManager &extm, std::list<contentlist> &co
         line=file.ReadBlock(BLOCK);
         pos+=line.size();
         last=line.size()!=BLOCK;
-        
-        bool pstate=Parse(&line[0], line.size(), pos, last, content, file.curpos);
+        const char *ptr=line.empty()?nullptr:&line[0];
+        bool pstate=Parse(ptr, line.size(), pos, last, content, file.curpos);
         if (file.End() || pstate==false) {
             break;
         }
@@ -3010,232 +3030,189 @@ ISO9960Parser::~ISO9960Parser() {
 
 // loop over input block byte by byte and report state
 bool ISO9960Parser::Parse(const char *sector, uint64_t len, uint64_t pos, bool last, std::list<contentlist> &content,int64_t startpos) {
-    {
-        if (sectcount==16) {
-            uint32_t buf0=0,buf1=0;
-            for (size_t j=0; j<4; j++) buf0=buf0*256+sector[j];
-            for (size_t j=0; j<3; j++) buf1=buf1*256+sector[j+4];
-            if (!( (buf1&0xffffff)==0x303101 && buf0==0x01434430)) return false;
+    if (sectcount == 16) {
+        if (sector == nullptr || len < 7) return false;
+        const auto *u = reinterpret_cast<const uint8_t *>(sector);
+        // 0:    descriptor type (0 = boot, 1 = PVD, 2 = SVD, 3 = partition, 255 = terminator)
+        // 1..5: "CD001"
+        // 6:    version (1)
+        const bool valid_type = (u[0]==0 || u[0]==1 || u[0]==2 || u[0]==3 || u[0]==255);
+        const bool valid_magic = (u[1]=='C' && u[2]=='D' && u[3]=='0' && u[4]=='0' && u[5]=='1');
+        const bool valid_version = (u[6]==1);
+        if (!valid_type || !valid_magic || !valid_version) {
+            return false;
         }
-        if (sectcount>=16) {
-            if (volterm==false) {
-                i9660_vd vd;
-                memcpy(&vd, sector, sizeof(i9660_vd));
-                if (vd.type==1 && rootdir==0) {
-                    // Primary Volume Descriptor
-                    //printf("Primary Volume Descriptor, sector %d \n",sectcount);
-                    uint16_t lbs=vd.logical_block_size.le[0]+vd.logical_block_size.le[1]*256;
-                    //printf("Sector size %d\n",lbs); //2048
-                    uint32_t rts=vd.root_dir.sector.le[0]+(vd.root_dir.sector.le[1]<<8)+(vd.root_dir.sector.le[3]<<16)+(vd.root_dir.sector.le[3]<<24);
-                  //  printf("Root dir LBA %d\n",rts);
-                   // uint32_t &rtss=(uint32_t&)vd.root_dir.size.le[0];
-                   // printf("Root size %d\n",rtss);
-                    rootdir=rts;
-                    isoFiles=0;
-                    sectorl.insert(rts); // Add root dir
-                    if (lbs!=2048 || last==true) sectcount=rootdir=rootdirsup=0;
-                } else if (vd.type==2 && rootdirsup==0) {
-                    // Supplementary Volume Descriptor
-                    //printf("Supplementary Volume Descriptor, sector %d \n",sectcount);
-                    uint16_t lbs=vd.logical_block_size.le[0]+vd.logical_block_size.le[1]*256;
-                   // printf("Sector size %d\n",lbs); //2048
-                    //uint32_t &rts=(uint32_t&)vd.root_dir.sector.le[0];
-                    uint32_t rts=vd.root_dir.sector.le[0]+(vd.root_dir.sector.le[1]<<8)+(vd.root_dir.sector.le[3]<<16)+(vd.root_dir.sector.le[3]<<24);
-                   // printf("Root dir LBA %d\n",rts);
-                    //uint32_t &rtss=(uint32_t&)vd.root_dir.size.le[0];
-                    //printf("Root size %d\n",rtss);
-                    rootdirsup=rts;
-                    isoFiles=0;
-                    if (lbs!=2048 || last==true) rootdir=rootdirsup=0;
-                } else if (vd.type==1 || vd.type==2 || vd.type==3 || vd.type==0 || vd.type==255) {
-                    if (vd.type==255) volterm=true;
-                } else {
-                    rootdir=rootdirsup=0;
-                }
-                //sectorpos%=2048;
-                //sectcount++;
-            } 
-            std::set<uint32_t>::iterator pos;
-            pos=sectorl.find(sectcount);
-                     
-                 //   if (pos==sectorl.end() /*&& posd!=filesectorlist.end()*/) {
-            
-            if (pos!=sectorl.end()/*state==INFO && sectorpos==2048 &&*/ && sectcount>=rootdir && sectcount!=rootdirsup) {
-                int dirlenght=0;
-                //printf("Cur S: %d\n",sectcount);
-                bool wrongs=false; // Is wrong sector?
-                // Ignore Supplementary root dir
-               /* if (sectorl.size()>0 && rootdirsup) {
-                    std::set<uint32_t>::iterator pos;
-                    pos=sectorl.find(sectcount);
-                    if ( sectcount==rootdirsup) {
-                        wrongs=true;
-                    //} else {
-                    //    sectorl.erase(sectcount);
-                    }
-                }*/
-                // ISO9660 Extensions - SUSP 
-                //CE: Continuation area
-                //PD: Padding field
-                //SP: Sharing protocol indicator
-                //ST: Sharing protocol terminator
-                //ER: Extensions reference
-                //ES: Extension selector
-                // Ignore sectors if SUSP
-                // Maybe ignere if >255 ?
-                uint16_t rr=sector[0]+sector[1]*256;
-                if (rr==0x4543 || rr== 0x4450 || rr== 0x5053 || rr== 0x5453 || rr== 0x5245 || rr== 0x5345) wrongs=true;
-                // Test if current sector is in dir list
-                if (sectorl.size()>0) {
-                    std::list<int>::iterator  posd=std::find(filesectorlist.begin(), filesectorlist.end(), sectcount);
-                    
-                    if (posd!=filesectorlist.end()) {
-                       
-                        sectorl.erase(sectcount);//printf("Delf S: %d\n",sectcount);
-                    }
-                    std::set<uint32_t>::iterator pos;
-                    pos=sectorl.find(sectcount);
-                     //printf("Cur S: %d\n",sectcount);
-                    if (pos==sectorl.end() /*&& posd!=filesectorlist.end()*/) {
-                        wrongs=true;
-                    } else {
-                        sectorl.erase(sectcount);
-                      //  printf("Del S: %d Total: %d Files: %d\n",sectcount,sectorl.size(),isoF.size());
-                    }
-                }
-                if (wrongs==false) {
-                    uint32_t fnamelen=0;
-                    do {
-                        i9660_dir dent;
-                        memcpy(&dent,&sector[dirlenght],sizeof(i9660_dir));
-                        uint32_t dent_sector=dent.sector.le[0]+(dent.sector.le[1]<<8)+(dent.sector.le[2]<<16)+(dent.sector.le[3]<<24);
-                        uint32_t dent_size=dent.size.le[0]+(dent.size.le[1]<<8)+(dent.size.le[2]<<16)+(dent.size.le[3]<<24);
-                        if (dent.length==0 || dent_sector==0) {
-                            if (dirlenght==0 || sectorl.size()==0) break;
-                            dirlenght+=sizeof(i9660_dir)+fnamelen;
-                            // Spans multile sectors?
-                            std::list<int>::iterator pos=std::find(filesectorlist.begin(), filesectorlist.end(), sectcount+1);
-                            
-                           // if(pos==filesectorlist.end()) {
-                            if (dirlenght>=2048 && pos==filesectorlist.end()) sectorl.insert(sectcount+1);
-                            break;
-                        } 
-                        // Add files
-                        if ((dent.flags&2)!=2 && dent_size>0 && dent.xattr_length==0) {
-                            // Process files with lenght >8 and ignore any file with xattr_length
-                            // Get file name, it may end with ;1, if so remove it. If '.' is left then also remove
-                            uint32_t nlen=dent.name_len;
-                            std::string fname="";
-                            for (uint32_t j=0; j<nlen; j++) fname+=sector[dirlenght+sizeof(i9660_dir)-1+j];
-                            //printf("%d %d %s\n",dent_sector,(uint32_t&)dent.size.le[0],fname.c_str());
-                            if (fname.size()>3 && fname.substr(fname.size()-2,2)==";1") fname.pop_back(),fname.pop_back();
-                            if (fname.size()>2 && fname.substr(fname.size()-1,1)==".") fname.pop_back();
-                            ISOfile tf;
-                            tf.start=dent_sector;
-                            // Look for hardlinked files or files that point to same sector and if found then exclude from file list
-                            std::list<int>::iterator pos=std::find(filesectorlist.begin(), filesectorlist.end(), tf.start);
-                            filesectorlist.push_back(tf.start);
-                            //printf("%d\n",dent_size);
-                            if(pos==filesectorlist.end()) {
-                                tf.start=tf.start*2048;
-                                tf.size=dent_size;
-                                std::string ext=fname;
-                                std::string::size_type dotp=ext.rfind('.');
-                                if(dotp!=std::string::npos) {
-                                    ext=ext.substr(dotp);
-                                    std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
-                                }
-                                int a=extm.GetExtension(ext);
-                                tf.ext=FE_NONE;
-                                if (a!=-1) {
-                                    tf.ext=extm.ExtType(a);
-                                }
-                                isoF.push_back(tf);
-                                isoFiles++;
-                            }
-                           /* std::set<uint32_t>::iterator posd=sectorl.find(tf.start);
-                    
-                    if (posd!=sectorl.end()) {
-                       
-                        sectorl.erase(tf.start);
-                    }*/
-                        }
-                        
-                        int32_t nlen=fnamelen=dent.name_len;
-                        std::string fname="";
-                        char *name=(char*)&dent.name;
-                        for (int j=0; j<nlen; j++) fname+=sector[dirlenght+sizeof(i9660_dir)-1+j];
-                        //printf("len %d %.*s\n",nlen,nlen,(char*)&sector[dirlenght+sizeof(i9660_dir)-1]);
-                        //if ((dent.flags&2)==2)    
-                      //  if (!(dent.name==1 || dent.name==0))printf("%s %d s: %d %d %s\n",(dent.flags&2)!=2?"F":"D",dent.length,dent_sector,(uint32_t&)dent.size.le[0],fname.c_str());
-                        
-                        // Collect info about directorys
-                        if ((dent.flags&2)==2 && dent.name!=1&& dent.name!=0 && sectcount!=dent_sector && dent.xattr_length==0) {
-                            // Add subdir
-                            sectorl.insert(dent_sector);
-                            //printf("%s %d s: %d %d %s\n",(dent.flags&2)!=2?"F":"D",dent.length,dent_sector,(uint32_t&)dent.size.le[0],fname.c_str());
-                            //printf("Add S: %d\n",dent_sector);
-                        } else if ((dent.flags&2)==2 || (dent.name==1 || dent.name==0)) {
-                            // Remove subdir
-                            std::set<uint32_t>::iterator pos;
-                            uint32_t elf=dent_sector;
-                            // Is current sector subdir is same then remove
-                            pos=sectorl.find(elf);
-                            if (pos!=sectorl.end()) {
-                                sectorl.erase(elf);
-                            }
-                        }
-                        dirlenght=dirlenght+dent.length;
-                        if (dent.length==0) dirlenght=0;
-                        /*if (sectorl.size()==0) {
-                            printf("ISO total files: %d\n",isoF.size());
-                        }*/
-                    } while (dirlenght);
-                    // To be sure we remove current sector from dir list.
-                  /* std::set<uint32_t>::iterator pos;
-                    pos=sectorl.find(sectcount);
-                    if (pos!=sectorl.end()) {
-                        sectorl.erase(sectcount);
-                    }*/
-                    //printf(" Dirs: %d, files: %d\n",sectorl.size(),isoF.size());
-                }
+    }
+    if (sectcount>=16) {
+        if (sector==nullptr || len<sizeof(i9660_vd)) return false;
+        if (len<8 || sector==nullptr) return false;
+        const uint8_t *usector=reinterpret_cast<const uint8_t*>(sector);
+        if (volterm==false && len>=sizeof(i9660_vd)) {
+            i9660_vd vd;
+            memcpy(&vd, sector, sizeof(i9660_vd));
+            if (vd.type==255) {
+                volterm=true;
+            } else if (vd.type==1 && rootdir==0) {
+                // Primary Volume Descriptor
+                //printf("Primary Volume Descriptor, sector %d \n",sectcount);
+                uint16_t lbs=ReadLE16(vd.logical_block_size.le);
+                //printf("Sector size %d\n",lbs); //2048
+                uint32_t rts=ReadLE32(vd.root_dir.sector.le);
+                uint32_t rts_size=ReadLE32(vd.root_dir.size.le);
+                //printf("Root dir LBA %d\n",rts);
+                //printf("Root size %d\n",rts_size);
+                rootdir=rts;
+                isoFiles=0;
+                AddDirectoryExtent(rts, rts_size); // Add all root dir sectors
+                if (lbs!=2048 || last==true) sectcount=rootdir=rootdirsup=0;
+            } else if (vd.type==2 && rootdirsup==0) {
+                // Supplementary Volume Descriptor
+                //printf("Supplementary Volume Descriptor, sector %d \n",sectcount);
+                uint16_t lbs=ReadLE16(vd.logical_block_size.le);
+                //printf("Sector size %d\n",lbs); //2048
+                uint32_t rts=ReadLE32(vd.root_dir.sector.le);
+                //printf("Root dir LBA %d\n",rts);
+                //uint32_t rts_size=ReadLE32(vd.root_dir.size.le);
+                //printf("Root size %d\n",rts_size);
+                rootdirsup=rts;
+                isoFiles=0;
+                if (lbs!=2048 || last==true) rootdir=rootdirsup=0;
+            } else if (vd.type != 0 && vd.type != 3) {
+                // Unexpected descriptor type before terminator: stop treating as VD set
+                volterm=true;
+                rootdir=rootdirsup=0;
+            }
+        }
 
-                // All dirs parsed?
-                if (sectorl.size()==0) {
-                    // Sort. File sectors my be out of order
-                    int n=isoF.size();
-                    printf("ISO total files: %d\n",n);
-                    std::sort(isoF.begin(), isoF.end(), [](const ISOfile &a, const ISOfile &b) {
-                        return (a.start < b.start);
-                    });
-                    // Generate content list of file start/end positions
-                    uint64_t isofend=0;
-                    while (isoFiles) {
-                        ISOfile isofile=isoF[isoF.size()-isoFiles];
-                        uint64_t jstart=isofile.start;
-                        uint64_t oldend=isofend+startpos;
-                        contentlist cl;
-                        cl.ext=FE_NONE;
-                        isofend=jstart+isofile.size-startpos;
-                        int gaps=0;
-                        if (oldend<jstart) {
-                            cl.size=gaps=jstart-oldend;
-                            content.push_back(cl);
-                        }
-                        startpos=0;
-                        //printf("File nr %d start %d end %d size %d\n",isoF.size()-isoFiles,jstart,jend,isofile.size);
-                        cl.size=isofile.size;
-                        cl.ext=isofile.ext;
-                        content.push_back(cl);
-                        isoFiles--;
-                        if (isoFiles==0) isoF.clear();
-                    }
-                    return false;        
+        if (sectorl.find(sectcount)!=sectorl.end() && sectcount>=rootdir && sectcount!=rootdirsup) {
+            int dirlenght=0;
+            //printf("Cur S: %d\n",sectcount);
+            bool wrongs=false; // Is wrong sector?
+            // ISO9660 Extensions - SUSP
+            //CE: Continuation area
+            //PD: Padding field
+            //SP: Sharing protocol indicator
+            //ST: Sharing protocol terminator
+            //ER: Extensions reference
+            //ES: Extension selector
+            // Ignore sectors if SUSP
+            // Maybe ignere if >255 ?
+            uint16_t rr=ReadLE16(usector);
+            if (rr==0x4543 || rr==0x4450 || rr==0x5053 || rr==0x5453 || rr==0x5245 || rr==0x5345) wrongs=true;
+            // Test if current sector is in dir list
+            if (sectorl.size()>0) {
+                std::list<uint32_t>::iterator posd=std::find(filesectorlist.begin(), filesectorlist.end(), sectcount);
+                if (posd!=filesectorlist.end()) {
+                    sectorl.erase(sectcount);
                 }
+                if (sectorl.find(sectcount)==sectorl.end()) {
+                    wrongs=true;
+                } else {
+                    sectorl.erase(sectcount);
+                    //printf("Del S: %d Total: %d Files: %d\n", sectcount, sectorl.size(), isoF.size());
+                }
+            }
+            if (wrongs==false) {
+                const size_t name_offset=offsetof(i9660_dir, name);
+                size_t dir_off=0;
+                while (dir_off+sizeof(i9660_dir)<=len) {
+                    i9660_dir dent;
+                    memcpy(&dent,sector+dir_off,sizeof(i9660_dir));
+                    if (dent.length == 0) {
+                        break;
+                    }
+                    if (dent.length<name_offset || dir_off+dent.length > len) {
+                        break;
+                    }
+                    if (name_offset+dent.name_len > dent.length) {
+                        break;
+                    }
+                    uint32_t dent_sector=ReadLE32(dent.sector.le);
+                    uint32_t dent_size=ReadLE32(dent.size.le);
+                    if (dent_sector==0) {
+                        dir_off+=dent.length;
+                        continue;
+                    }
+
+                    std::string fname(sector+dir_off+name_offset, dent.name_len);
+                    bool is_dots=(dent.name_len==1 && (static_cast<uint8_t>(fname[0])==0 || static_cast<uint8_t>(fname[0])==1));
+
+                    // Add files
+                    if ((dent.flags&2)!=2 && dent_size>0 && dent.xattr_length==0) {
+                        std::string clean_name=fname;
+                        if (clean_name.size()>3 && clean_name.substr(clean_name.size()-2, 2)==";1") {
+                            clean_name.pop_back();
+                            clean_name.pop_back();
+                        }
+                        if (clean_name.size()>2 && clean_name.substr(clean_name.size()-1, 1)==".") {
+                            clean_name.pop_back();
+                        }
+                        //printf("%s %d s: %d %d %s\n",(dent.flags&2)!=2?"F":"D", dent.length, dent_sector, (uint32_t&)dent.size.le[0], clean_name.c_str());
+                        ISOfile tf;
+                        tf.start=dent_sector;
+                        auto pos_f=std::find(filesectorlist.begin(), filesectorlist.end(), static_cast<uint32_t>(tf.start));
+                        if (pos_f==filesectorlist.end()) {
+                            filesectorlist.push_back(static_cast<uint32_t>(tf.start));
+                            tf.start=tf.start*2048;
+                            tf.size=dent_size;
+                            std::string ext=clean_name;
+                            std::string::size_type dotp=ext.rfind('.');
+                            if (dotp!=std::string::npos) {
+                                ext=ext.substr(dotp);
+                                std::transform(ext.begin(), ext.end(), ext.begin(), [](unsigned char c) { return std::tolower(c); });
+                            }
+                            int ext_val=extm.GetExtension(ext);
+                            tf.ext=FE_NONE;
+                            if (ext_val!=-1) {
+                                tf.ext=extm.ExtType(ext_val);
+                            }
+                            isoF.push_back(tf);
+                            isoFiles++;
+                        }
+                    }
+
+                    // Collect info about subdirectories (including all sectors in their extent)
+                    if ((dent.flags&2)==2 && !is_dots && dent.xattr_length==0) {
+                        AddDirectoryExtent(dent_sector, dent_size);
+                    }
+
+                    dir_off+=dent.length;
+                }
+            }
+
+            // All dirs parsed?
+            if (sectorl.size()==0) {
+                // Sort. File sectors my be out of order
+                //int n=isoF.size();
+                //printf("ISO total files: %d\n",n);
+                std::sort(isoF.begin(), isoF.end(), [](const ISOfile &a, const ISOfile &b) {
+                    return (a.start < b.start);
+                });
+                // Generate content list of file start/end positions
+                uint64_t isofend=0;
+                while (isoFiles) {
+                    ISOfile isofile=isoF[isoF.size()-isoFiles];
+                    uint64_t jstart=isofile.start;
+                    uint64_t oldend=isofend+startpos;
+                    contentlist cl;
+                    cl.ext=FE_NONE;
+                    isofend=jstart+isofile.size-startpos;
+                    if (oldend<jstart) {
+                        cl.size=jstart-oldend;
+                        content.push_back(cl);
+                    }
+                    startpos=0;
+                    //printf("File nr %d start %d end %d size %d\n",isoF.size()-isoFiles,jstart,jend,isofile.size);
+                    cl.size=isofile.size;
+                    cl.ext=isofile.ext;
+                    content.push_back(cl);
+                    isoFiles--;
+                    if (isoFiles==0) isoF.clear();
+                }
+                return false;        
             }
         }
     }
-
     return true;
 }
 
@@ -3243,6 +3220,8 @@ void ISO9960Parser::Reset() {
     iso=0,sectcount=0,rootdir=0,rootdirsup=0;
     isoFiles=0; 
     isoF.clear();
+    sectorl.clear();
+    filesectorlist.clear();
     volterm=false;
 }
 }
