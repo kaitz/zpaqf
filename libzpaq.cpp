@@ -4667,10 +4667,15 @@ int Predictor::assemble_p() {
             put5(0x660f383d,0xcb);     // pmaxsd xmm1, xmm3
             put4a(0xf30f7f8e, k*4);    // movdqu [esi+k*4], xmm1
           }
-          if (k>0 && k<cp[3]) {
-            if (S==8) put1(0x48);      // rex.w
-            put2a(0x81c6, k*4);        // add esi, k*4
-          }
+        }
+        // Advance esi past the elements handled by the vector loops before
+        // the scalar tail. This must also run when the SSE block above was
+        // skipped, i.e. when the AVX2 loop left a tail of 1-3 elements
+        // (m%8 in {1,2,3}, m>=9); otherwise esi still points at wt[0] and
+        // the tail updates wt[0..] instead of wt[k..].
+        if (k>0 && k<cp[3]) {
+          if (S==8) put1(0x48);      // rex.w
+          put2a(0x81c6, k*4);        // add esi, k*4
         }
         for (; k<cp[3]; ++k) {
           put2a(0x8b87,off(p[cp[2]+k]));//mov eax, [edi+&p[cp[2]+k]
