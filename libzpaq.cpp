@@ -3193,7 +3193,7 @@ static bool iserr(int op) {
 static int oplen(const U8* hcomp) {
   if (*hcomp==255) return 3;
   if (*hcomp%8==7) return 2;
-  if (*hcomp<51 && (*hcomp%8-1)/2==0) {  // ++ or -- opcode
+  if (*hcomp<51 && (*hcomp%8==1 || *hcomp%8==2)) {  // ++ or -- opcode
     int i;
     for (i=1; i<127 && hcomp[i]==hcomp[0]; ++i);
     return i;
@@ -3474,7 +3474,31 @@ int ZPAQL::assemble() {
         const int arg=hcomp[i+1]+((op==255)?256*hcomp[i+2]:0);
         const int ddd=op/8%8;
         const int sss=op%8;
-
+        // Optimize a=r n1; a{<<=,>>=} n2; r=a n1 when next opcode overwrites a
+        // and there are no jumps into the sequence.
+      /* if (op==7 && i+6<hlen && (hcomp[i+2]==207 || hcomp[i+2]==215)
+            && hcomp[i+4]==55 && hcomp[i+1]==hcomp[i+5]
+            && it[i+2]==1 && it[i+4]==1 && it[i+6]==1
+            && (hcomp[i+6]==7 || hcomp[i+6]==4 || (hcomp[i+6]>=64 && hcomp[i+6]<72))) {
+          const int shr=(hcomp[i+2]==215);
+          if (S==8) {
+            put1(0x41);
+            put1(0xc1);
+            put1(shr ? 0xae : 0xa6);    // shl/shr dword [r14+n1*4], n2
+            puta(arg*4);
+            put1(hcomp[i+3]&31);
+            //printf("!");
+          } else {
+            put1(0xc1);
+            put1(shr ? 0x2d : 0x25);    // shl/shr dword [&r[n1]], n2
+            puta(&r[arg]);
+            put1(hcomp[i+3]&31);
+          }
+          it[i+2]=0;
+          it[i+4]=0;
+          inc=6;
+          continue;
+        }*/
         // error instruction: return 1
         if (iserr(op)) {
           put1a(0xb8, 1);         // mov eax, 1
@@ -3639,8 +3663,21 @@ int ZPAQL::assemble() {
           case 9:   // b=
           case 10:  // c=
           case 11:  // d=
-            if (sss==7)  // n
-              put1a(0xb8+regcode[ddd], arg);         // mov ddd, n
+            if (sss==7) { // n
+              U32 val=arg;
+              if (((op/8)&31)==8) {
+                // Optimize the sequence a= n a<<= n (a+= n a<<= n ...) to single move
+                while (i+inc+3<hlen && hcomp[i+inc]==207 
+                     && it[i+inc]==1 && it[i+inc+2]==1) {
+                  val=(val<<(hcomp[i+inc+1]&31))+((hcomp[i+inc+2]==135)?hcomp[i+inc+3]:0);
+                  it[i+inc]=0;
+                  if ((hcomp[i+inc+2]==135))it[i+inc+2]=0;
+                  inc+=(2+ (hcomp[i+inc+2]==135?2:0));
+                }
+              }
+              put1a(0xb8+regcode[ddd], val);         // mov ddd, n
+              
+            }
             else if (sss==6) { // *d
               if (S==8)
                 put4(0x418b0484+(regcode[ddd]<<11)); // mov ddd, [r12+rax*4]
@@ -4123,7 +4160,32 @@ int Predictor::assemble_p() {
         put3(0x8d3486);                        // lea esi, [esi+eax*4] ; wt
 
         // Unroll summation loop: esi=wt[0..m-1]
-        for (int k=0; k<cp[3]; k+=8) {
+        {
+        int k=0;
+        bool acc=false;  // is a partial sum already in xmm0?
+        if (cp[3]>=16) {
+          for (; k+16<=cp[3]; k+=16) {
+            put4a(0xc5fe6f8e, k*4);            // vmovdqu ymm1, [esi+k*4]
+            put4a(0xc5fe6f96, k*4+32);         // vmovdqu ymm2, [esi+k*4+32]
+            put4(0xc5f572e1); put1(0x08);      // vpsrad ymm1, ymm1, 8
+            put4(0xc5ed72e2); put1(0x08);      // vpsrad ymm2, ymm2, 8
+            put4(0xc5f56bca);                  // vpackssdw ymm1, ymm1, ymm2
+            put4a(0xc5fe6f9f, off(p[cp[2]+k]));// vmovdqu ymm3, [edi+&p[j+k]]
+            put4a(0xc5fe6fa7, off(p[cp[2]+k+8]));//vmovdqu ymm4,[edi+&p[j+k+8]]
+            put4(0xc5e56bdc);                  // vpackssdw ymm3, ymm3, ymm4
+            if (k==0)
+              put4(0xc5f5f5c3);                // vpmaddwd ymm0, ymm1, ymm3
+            else {
+              put4(0xc5f5f5cb);                // vpmaddwd ymm1, ymm1, ymm3
+              put4(0xc5fdfec1);                // vpaddd ymm0, ymm0, ymm1
+            }
+          }
+          put6(0xc4e37d39, 0xc101);            // vextracti128 xmm1, ymm0, 1
+          put3(0xc5f877);                      // vzeroupper
+          put4(0x660ffec1);                    // paddd xmm0, xmm1
+          acc=true;
+        }
+        for (; k<cp[3]; k+=8) {
           const int tail=cp[3]-k;  // number of elements remaining
 
           // pack 8 elements of wt in xmm1, 8 elements of p in xmm3
@@ -4141,7 +4203,7 @@ int Predictor::assemble_p() {
             put5(0x660f73dd, 16-tail*2);       // psrldq xmm5, 16-tail*2
             put4(0x660fdbcd);                  // pand xmm1, xmm5
           }
-          if (k==0) {  // first loop, initialize sum in xmm0
+          if (k==0 && !acc) {  // first loop, initialize sum in xmm0
             put4(0xf30f6fc1);                  // movdqu xmm0, xmm1
             put4(0x660ff5c3);                  // pmaddwd xmm0, xmm3
           }
@@ -4150,7 +4212,7 @@ int Predictor::assemble_p() {
             put4(0x660ffec1);                  // paddd xmm0, xmm1
           }
         }
-
+        }
         // Add up the 4 elements of xmm0 = p[i] in the first element
         put4(0xf30f6fc8);                      // movdqu xmm1, xmm0
         put5(0x660f73d9,0x08);                 // psrldq xmm1, 8
@@ -4559,7 +4621,58 @@ int Predictor::assemble_p() {
         if (S==8) put1(0x48);          // rex.w
         put3(0x8d3486);                // lea esi, [esi+eax*4] ; wt
 
-        for (int k=0; k<cp[3]; ++k) {
+        {
+        int k=0;
+        if (cp[3]>=8) {
+          put4(0xc5f96ec1);            // vmovd xmm0, ecx ; err
+          put5(0xc4e27d58,0xc0);       // vpbroadcastd ymm0, xmm0 ; err x8
+          put3(0xc5d576); put1(0xed);  // vpcmpeqd ymm5, ymm5, ymm5 ; -1
+          put4(0xc5d572f5); put1(0x0c);// vpslld ymm5, ymm5, 12 ; -4096
+          put3(0xc5dd76); put1(0xe4);  // vpcmpeqd ymm4, ymm4, ymm4
+          put4(0xc5dd72d4); put1(0x0d);// vpsrld ymm4, ymm4, 13 ; (1<<19)-1
+          put3(0xc5e576); put1(0xdb);  // vpcmpeqd ymm3, ymm3, ymm3
+          put4(0xc5e572f3); put1(0x13);// vpslld ymm3, ymm3, 19 ; -1<<19
+          for (; k+8<=cp[3]; k+=8) {
+            put4a(0xc5fe6f8f, off(p[cp[2]+k])); // vmovdqu ymm1,[edi+&p[j+k]]
+            put5(0xc4e27540,0xc8);     // vpmulld ymm1, ymm1, ymm0 ; err*p
+            put4(0xc5f5facd);          // vpsubd ymm1, ymm1, ymm5 ; +4096
+            put4(0xc5f572e1); put1(0x0d);// vpsrad ymm1, ymm1, 13
+            put4a(0xc5fe6f96, k*4);    // vmovdqu ymm2, [esi+k*4] ; wt
+            put4(0xc5f5feca);          // vpaddd ymm1, ymm1, ymm2
+            put5(0xc4e27539,0xcc);     // vpminsd ymm1, ymm1, ymm4
+            put5(0xc4e2753d,0xcb);     // vpmaxsd ymm1, ymm1, ymm3
+            put4a(0xc5fe7f8e, k*4);    // vmovdqu [esi+k*4], ymm1
+          }
+          put3(0xc5f877);              // vzeroupper
+        }
+        if ( k+4<=cp[3]) {
+          if (k==0) {                  // else the AVX2 code built them
+            put4(0x660f6ec1);          // movd xmm0, ecx ; err
+            put5(0x660f70c0,0x00);     // pshufd xmm0, xmm0, 0 ; err x4
+            put4(0x660f76ed);          // pcmpeqd xmm5, xmm5 ; -1
+            put5(0x660f72f5,0x0c);     // pslld xmm5, 12 ; -4096
+            put4(0x660f76e4);          // pcmpeqd xmm4, xmm4
+            put5(0x660f72d4,0x0d);     // psrld xmm4, 13 ; (1<<19)-1
+            put4(0x660f76db);          // pcmpeqd xmm3, xmm3
+            put5(0x660f72f3,0x13);     // pslld xmm3, 19 ; -1<<19
+          }
+          for (; k+4<=cp[3]; k+=4) {
+            put4a(0xf30f6f8f, off(p[cp[2]+k])); // movdqu xmm1, [edi+&p[j+k]]
+            put5(0x660f3840,0xc8);     // pmulld xmm1, xmm0 ; err*p
+            put4(0x660ffacd);          // psubd xmm1, xmm5 ; +4096
+            put5(0x660f72e1,0x0d);     // psrad xmm1, 13
+            put4a(0xf30f6f96, k*4);    // movdqu xmm2, [esi+k*4] ; wt
+            put4(0x660ffeca);          // paddd xmm1, xmm2
+            put5(0x660f3839,0xcc);     // pminsd xmm1, xmm4
+            put5(0x660f383d,0xcb);     // pmaxsd xmm1, xmm3
+            put4a(0xf30f7f8e, k*4);    // movdqu [esi+k*4], xmm1
+          }
+          if (k>0 && k<cp[3]) {
+            if (S==8) put1(0x48);      // rex.w
+            put2a(0x81c6, k*4);        // add esi, k*4
+          }
+        }
+        for (; k<cp[3]; ++k) {
           put2a(0x8b87,off(p[cp[2]+k]));//mov eax, [edi+&p[cp[2]+k]
           put3(0x0fafc1);              // imul eax, ecx
           put1a(0x05, 1<<12);          // add eax, 1<<12
@@ -4576,6 +4689,7 @@ int Predictor::assemble_p() {
             if (S==8) put1(0x48);      // rex.w
             put3(0x83c604);            // add esi, 4
           }
+        }
         }
         break;
 

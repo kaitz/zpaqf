@@ -74,6 +74,13 @@ Possible options:
 #include <fcntl.h>
 #include <set>
 
+#if defined(_MSC_VER) && !defined(__clang__)
+  #include <intrin.h>
+#else
+  #include <cpuid.h>
+  #include <x86intrin.h>
+#endif
+
 #ifndef DEBUG
 #define NDEBUG 1
 #endif
@@ -1457,6 +1464,30 @@ string Jidac::rename(string name) {
   return name;
 }
 
+// Return true if the system supports AVX2
+static bool detectAVX2() {
+#if defined(_MSC_VER) && !defined(__clang__)
+  int r[4] = {0};
+  __cpuid(r, 0);
+  if (r[0] < 7) return false;
+  __cpuid(r, 1);
+  if (!(unsigned(r[2]) & (1u << 27))) return false;   // OSXSAVE
+  if ((_xgetbv(0) & 6) != 6) return false;            // OS saves YMM
+  __cpuidex(r, 7, 0);
+  return (unsigned(r[1]) & (1u << 5)) != 0;           // AVX2
+#else
+  unsigned a = 0, b = 0, c = 0, d = 0;
+  if (__get_cpuid_max(0, 0) < 7) return false;
+  __cpuid_count(1, 0, a, b, c, d);
+  if (!(c & (1u << 27))) return false;                // OSXSAVE
+  unsigned xa = 0, xd = 0;
+  __asm__(".byte 0x0f,0x01,0xd0" : "=a"(xa), "=d"(xd) : "c"(0)); // xgetbv
+  if ((xa & 6) != 6) return false;                    // OS saves YMM
+  __cpuid_count(7, 0, a, b, c, d);
+  return (b & (1u << 5)) != 0;                        // AVX2
+#endif
+}
+
 // Parse the command line. Return 1 if error else 0.
 int Jidac::doCommand(int argc, const char** argv) {
 
@@ -1482,6 +1513,8 @@ int Jidac::doCommand(int argc, const char** argv) {
 
   printf("zpaq v" ZPAQ_VERSION " journaling archiver, compiled "
          __DATE__ "\n");
+
+  if (detectAVX2()==false) error("CPU has no AVX2 support");
 
   // Init archive state
   ht.resize(1);  // element 0 not used
@@ -4205,8 +4238,9 @@ int Jidac::add() {
           if (bufptr>=buflen) c=EOF;
           else c=(unsigned char)buf[bufptr++];
           if (c!=EOF) {
-            if (c==o1[c1]) h=(h+c+1)*314159265u, ++hits;
-            else h=(h+c+1)*271828182u;
+            const unsigned hit=(c==o1[c1]);
+            h=(h+c+1)*(271828182u+hit*42331083u);
+            hits+=hit;
             o1[c1]=c;
             c1=c;
             fragbuf[sz++]=c;
