@@ -1,4 +1,4 @@
-/* libzpaq.cpp - LIBZPAQ Version 7.15.10f implementation - July. 27, 2026.
+/* libzpaq.cpp - LIBZPAQ Version 7.15.10f implementation - Dec. 21, 2026.
 
   libdivsufsort.c for divsufsort 2.00, included within, is
   (C) 2003-2008 Yuta Mori, all rights reserved.
@@ -4667,10 +4667,10 @@ int Predictor::assemble_p() {
             put5(0x660f383d,0xcb);     // pmaxsd xmm1, xmm3
             put4a(0xf30f7f8e, k*4);    // movdqu [esi+k*4], xmm1
           }
-          if (k>0 && k<cp[3]) {
-            if (S==8) put1(0x48);      // rex.w
-            put2a(0x81c6, k*4);        // add esi, k*4
-          }
+        }
+        if (k>0 && k<cp[3]) {
+          if (S==8) put1(0x48);      // rex.w
+          put2a(0x81c6, k*4);        // add esi, k*4
         }
         for (; k<cp[3]; ++k) {
           put2a(0x8b87,off(p[cp[2]+k]));//mov eax, [edi+&p[cp[2]+k]
@@ -7467,12 +7467,13 @@ class LZMA: public libzpaq::Reader {
   StringBuffer sout; // set dictSize
   int lc,lp,pb,fb;
   bool wpfail;
-
+  size_t n0;   // size of the block as it came (before the filters)
+  bool fail;   // the stream does not fit or does not shrink: the caller stores the block
   void CompressLZMA();  // encode to buf
 
 public:
   LZMA(StringBuffer& inbuf, int args[], const unsigned* sap=0);
-
+  bool failed() const {return fail;}
   // return 1 byte of compressed output (overrides Reader)
   int get() {
     int c=-1;
@@ -7511,6 +7512,8 @@ LZMA::LZMA(StringBuffer& inbuf, int args[], const unsigned* sap):
   assert(fb>=5 && fb<=273);
   assert(n<=(1u<<20<<args[0]));
   assert(dictSize>=size_t(0x10000)); // 64kb
+  n0=n;
+  fail=false;
   /*int lplc=(1<<(lc+lp));
   printf("Level: %d Dict: %x Parms: lc %d lp %d pb %d  fb %d state %dkb. Exe %d, WBPE %d\n",level,dictSize,lc,lp,pb,fb,(4+lplc+lplc/2),args[2]&1,args[2]&2);*/
   // e8e9 transform
@@ -7549,7 +7552,11 @@ LZMA::LZMA(StringBuffer& inbuf, int args[], const unsigned* sap):
 // Encode from in to buf until end of input or buf is not empty
 void LZMA::CompressLZMA() {
   size_t propsSize=LZMA_PROPS_SIZE;
-  size_t destLen=dictSize; // should be n
+  // The header is 9 bytes (5 of properties, 4 of size). Header and stream together have to be
+  // smaller than the block: so they fit in the room the decoder has (dictSize is at least
+  // 4096 bytes more than the block), and the block is worth the LZMA. If not, it is stored.
+  if (n0<64) {fail=true; return;}
+  size_t destLen=n0-(LZMA_PROPS_SIZE+4)-1;
 
   sout.write(0, 1); // alloc dictSize
   sout.resize(0);
@@ -7563,7 +7570,7 @@ void LZMA::CompressLZMA() {
   assert(propsSize==LZMA_PROPS_SIZE);
   if (res==SZ_ERROR_MEM) error("LZMA - Memory allocation error");
   else if (res==SZ_ERROR_PARAM) error("LZMA - Incorrect paramater");
-  else if (res==SZ_ERROR_OUTPUT_EOF) error("LZMA - output buffer overflow");
+  else if (res==SZ_ERROR_OUTPUT_EOF) {fail=true; return;}
   else if (res==SZ_ERROR_THREAD) error("LZMA - multithreading error");
   else if (res!=SZ_OK) error("LZMA - error");
   int32_t flen=n;
@@ -9873,6 +9880,21 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
   int args[9]={0};
   config=makeConfig(method.c_str(), args);
   assert(n<=(0x100000u<<args[0])-4096);
+  // LZMA: the stream is made now, before the header of the block is written, and on a copy
+  // (E8E9 and WBPE work in place). If it does not fit or does not shrink the block is stored
+  StringBuffer lzin;
+  LZMA* lzma=nullptr;
+  if (args[1]==14) {
+    lzin.write(in->c_str(), n);
+    lzma=new LZMA(lzin, args);
+    if (lzma->failed()) {
+      delete lzma;
+      lzma=nullptr;
+      lzin.reset();
+      method="0"+itos(arg0)+",0";
+      config=makeConfig(method.c_str(), args);
+    }
+  }
   libzpaq::Compressor co;
   co.setOutput(out);
 #ifdef DEBUG
@@ -9897,8 +9919,7 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
   }
 #endif
   else if (args[1]==14) {  // LZMA
-    LZMA lzma(*in, args);
-    co.setInput(&lzma);
+    co.setInput(lzma);
     co.compress();
   }
   else {  // compress with e8e9 or no preprocessing
@@ -9918,6 +9939,10 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
   co.endSegment(sha1ptr);
 #endif
   co.endBlock();
+  if (lzma!=nullptr) {
+      delete lzma;
+      lzma=nullptr;
+  }
 }
 
 }  // end namespace libzpaq

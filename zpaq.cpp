@@ -1,6 +1,6 @@
 // zpaq.cpp - Journaling incremental deduplicating archiver
 
-#define ZPAQ_VERSION "7.15.11f"
+#define ZPAQ_VERSION "7.15.12f"
 /*
   This software is provided as-is, with no warranty.
   I, Matt Mahoney, release this software into
