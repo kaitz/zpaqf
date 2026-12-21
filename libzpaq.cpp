@@ -9921,6 +9921,8 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
   else if (args[1]==14) {  // LZMA
     co.setInput(lzma);
     co.compress();
+    delete lzma;
+    lzma=nullptr;
   }
   else {  // compress with e8e9 or no preprocessing
     if (args[1]>=4 && args[1]<=7)
@@ -9939,10 +9941,7 @@ void compressBlock(StringBuffer* in, Writer* out, const char* method_,
   co.endSegment(sha1ptr);
 #endif
   co.endBlock();
-  if (lzma!=nullptr) {
-      delete lzma;
-      lzma=nullptr;
-  }
+  assert(lzma==nullptr);
 }
 
 }  // end namespace libzpaq
