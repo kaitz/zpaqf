@@ -3228,7 +3228,6 @@ void ISO9960Parser::Reset() {
 
 namespace zipfile {
     using namespace reader;
-    using namespace reader;
     #define ZIP_SIGNATURE 0x04034b50
     #define CENTRAL_DIRECTORY 0x06054b50
     #define CDE_SIGNATURE 0x02014b50
@@ -3281,28 +3280,22 @@ namespace zipfile {
     private:
         std::vector<int> hdr_offsets;
         std::vector<int> cmp_size;
-        char *hdr_mem;
+        std::vector<uint8_t> hdr_mem;
         Reader file;
         ExtManager &extm;
     public:
-        ZIPParser(FP in, ExtManager &extm, std::list<contentlist> &content): hdr_mem(nullptr),file(in),extm(extm) {
+        ZIPParser(FP in, ExtManager &extm, std::list<contentlist> &content): file(in),extm(extm) {
             GetArchive(file,content);
         }
         void GetArchive(Reader &rd, std::list<contentlist> &content);
-        ~ZIPParser() {
-            if (hdr_mem!=nullptr) {
-                delete hdr_mem;   
-                hdr_mem=nullptr;
-            }
-        }
-        
+        ~ZIPParser() = default;
     };
     void ZIPParser::GetArchive(Reader &rd, std::list<contentlist> &content) {
         FP pFile=rd.fp();
 
-        int fileSignature=0;
+        uint32_t fileSignature=0;
         // Read zip header
-        if (sizeof(int)!=fread(&fileSignature, 1, sizeof(int), rd.fp())) return;
+        if (sizeof(fileSignature)!=fread(&fileSignature, 1, sizeof(fileSignature), rd.fp())) return;
         if (fileSignature!=ZIP_SIGNATURE) return;
 
         int64_t fileSize=0;
@@ -3312,13 +3305,13 @@ namespace zipfile {
         fileSize=ftello(pFile);
         fseeko(pFile, 0L, SEEK_SET);
 
-        // Seek back the size of the ZipEOCD 
+        // Seek back the size of the ZipEOCD
         // If there is no comments we get signature match
         currPos=fileSize-4;
-        int signature=0;
+        uint32_t signature=0;
         while (currPos>4) {
             fseeko(pFile, currPos, SEEK_SET);
-            if (sizeof(int)!=fread(&signature, 1, sizeof(int), pFile)) return;
+            if (sizeof(signature)!=fread(&signature, 1, sizeof(signature), pFile)) return;
             if (signature==CENTRAL_DIRECTORY) {
                 break;
             }
@@ -3331,29 +3324,35 @@ namespace zipfile {
             fseeko(pFile, currPos, SEEK_SET);
             if (sizeof(ZipEOCD)!=fread(&zipOECD, 1, sizeof(ZipEOCD), pFile)) return;
 
-            int32_t memBlockSize=fileSize-zipOECD.offset;
-            if (memBlockSize<=0) return; // bad header, fail
+            int64_t memBlockSize=fileSize-static_cast<int64_t>(zipOECD.offset);
+            if (memBlockSize<=0 || zipOECD.offset>=fileSize) return; // bad header, fail
 
             // Allocate zip header memory
-            hdr_mem=new char[memBlockSize];
+            hdr_mem.resize(static_cast<size_t>(memBlockSize));
             // Read in the whole central directory
-            fseeko(pFile, zipOECD.offset, SEEK_SET);
-            if (uint32_t(memBlockSize-10)!=fread((void*)hdr_mem, 1, memBlockSize-10, pFile)) return;
-            int32_t currMemBlockPos=0;
+            fseeko(pFile, static_cast<off_t>(zipOECD.offset), SEEK_SET);
+            if (hdr_mem.size()!=fread(hdr_mem.data(), 1, hdr_mem.size(), pFile)) return;
+            size_t currMemBlockPos=0;
             // Read entrys
-            while (currMemBlockPos<memBlockSize) {
-                int sig=*((int*)(hdr_mem + currMemBlockPos));
+            while (currMemBlockPos+sizeof(ZipCDFH) <= hdr_mem.size()) {
+                uint32_t sig=0;
+                memcpy(&sig, hdr_mem.data()+currMemBlockPos, sizeof(sig));
                 if (sig!=CDE_SIGNATURE) {
                     if (sig==CENTRAL_DIRECTORY) break;
                     return; // bad, fail
                 }
                 ZipCDFH ent;
-                memcpy(&ent,hdr_mem+currMemBlockPos,sizeof(ZipCDFH));
-                hdr_offsets.push_back(ent.local_file_header_offset);   // Local header offset
-                cmp_size.push_back(ent.compressed_size);               // Compressed size 
-                currMemBlockPos+=(sizeof(ZipCDFH)+ent.file_name_length+ent.extra_field_length);
+                memcpy(&ent, hdr_mem.data()+currMemBlockPos, sizeof(ZipCDFH));
+                size_t step = sizeof(ZipCDFH) +
+                              static_cast<size_t>(ent.file_name_length) +
+                              static_cast<size_t>(ent.extra_field_length) +
+                              static_cast<size_t>(ent.file_comment_length);
+                if (currMemBlockPos+step > hdr_mem.size()) return;
+                hdr_offsets.push_back(static_cast<int>(ent.local_file_header_offset));   // Local header offset
+                cmp_size.push_back(static_cast<int>(ent.compressed_size));               // Compressed size
+                currMemBlockPos += step;
             }
-            
+
             // Parse local headers and add files
             int64_t lastsize=0;
             contentlist cl;
@@ -3368,7 +3367,7 @@ namespace zipfile {
                 char fname[256];
                 if (lhdr.fnlen>255) return; // fail
                 if (lhdr.fnlen!=fread(&fname[0], 1, lhdr.fnlen, pFile)) return;
-                // Only add  files
+                // Only add files
                 if (lhdr.csize || (lhdr.csize==0 && csize)) {
                     if (lhdr.csize==0) lhdr.csize=csize; // no local compressed size (.vsix)
                     if (lastsize==0 && entry) cl.size=lastsize=entry;
