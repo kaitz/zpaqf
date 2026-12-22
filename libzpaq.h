@@ -1031,6 +1031,7 @@ public:
   void initp();           // Initialize as PCOMP to run
   double memory();        // Return memory requirement in bytes
   void run(U32 input);    // Execute with input
+  void run(const U8* in, int n);  // Execute once per byte of in[0..n-1]
   int read(Reader* in2);  // Read header
   bool write(Writer* out2, bool pp); // If pp write PCOMP else HCOMP header
   int step(U32 input, int mode);  // Trace execution (defined externally)
@@ -1061,6 +1062,7 @@ private:
   int pc;             // program counter
   int rcode_size;     // length of rcode
   U8* rcode;          // JIT code for run()
+  const U8* batch[2]; // JIT run(in, n): next input byte, end of input
 
   // Support code
   int assemble();  // put JIT code in rcode
@@ -1211,6 +1213,20 @@ public:
     return rpos<wpos ? U8(buf[rpos++]) : -1;
   }
   int buffered() {return wpos-rpos;}  // how far read ahead?
+  bool isModeled() {return pr.isModeled();}
+  // For unmodeled (stored) data, point p at up to n already-buffered bytes
+  // of the current subblock and consume them. Returns 0 if the caller
+  // should fall back to decompress().
+  int getStored(const U8*& p, int n) {
+    if (curr==0 || rpos==wpos) return 0;
+    U32 k=wpos-rpos;
+    if (k>curr) k=curr;
+    if (k>U32(n)) k=n;
+    p=(const U8*)&buf[rpos];
+    rpos+=k;
+    curr-=k;
+    return k;
+  }
 private:
   U32 low, high;     // range
   U32 curr;          // last 4 bytes of archive or remaining bytes in subblock
@@ -1232,6 +1248,7 @@ public:
   PostProcessor(): state(0), hsize(0), ph(0), pm(0) {}
   void init(int h, int m);  // ph, pm sizes of H and M
   int write(int c);  // Input a byte, return state
+  void write(const U8* p, int n);  // Input n bytes (state PASS or POST)
   int getState() const {return state;}
   void setOutput(Writer* out) {z.output=out;}
   void setSHA1(SHA1* sha1ptr) {z.sha1=sha1ptr;}

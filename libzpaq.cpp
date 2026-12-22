@@ -955,6 +955,7 @@ ZPAQL::ZPAQL() {
   sha1=0;
   rcode=0;
   rcode_size=0;
+  batch[0]=batch[1]=0;
   clear();
   outbuf.resize(1<<14);
   bufptr=0;
@@ -2192,6 +2193,16 @@ int Decoder::skip() {
 
 ////////////////////// PostProcessor //////////////////////
 
+// Input n bytes of data after the header (state 1=PASS or 5=PROG loaded).
+// Equivalent to calling write(p[i]) for each i.
+void PostProcessor::write(const U8* p, int n) {
+  assert(state==1 || state==5);
+  if (state==1)
+    for (int i=0; i<n; ++i) z.outc(p[i]);
+  else
+    z.run(p, n);
+}
+
 // Copy ph, pm from block header
 void PostProcessor::init(int h, int m) {
   state=hsize=0;
@@ -2339,15 +2350,42 @@ bool Decompresser::decompress(int n) {
   while ((pp.getState()&3)!=1)
     pp.write(dec.decompress());
 
-  // Decompress n bytes, or all if n < 0
+  // Decompress n bytes, or all if n < 0. Bytes are passed to the
+  // postprocessor in batches, which lets the JIT PCOMP code loop over a
+  // buffer instead of being entered once per byte. Stored (unmodeled)
+  // data is passed straight from the input buffer.
+  const bool modeled=dec.isModeled();
+  U8 tmp[4096];
   while (n) {
-    int c=dec.decompress();
-    pp.write(c);
-    if (c==-1) {
+    const int lim=(n<0 || n>int(sizeof(tmp))) ? int(sizeof(tmp)) : n;
+    if (!modeled) {
+      const U8* p=0;
+      const int k=dec.getStored(p, lim);
+      if (k>0) {
+        pp.write(p, k);
+        if (n>0) n-=k;
+        continue;
+      }
+      int c=dec.decompress();
+      if (c==-1) {
+        pp.write(c);
+        state=SEGEND;
+        return false;
+      }
+      tmp[0]=c;
+      pp.write(tmp, 1);
+      if (n>0) --n;
+      continue;
+    }
+    int k=0, c=0;
+    while (k<lim && (c=dec.decompress())>=0) tmp[k++]=c;
+    if (k>0) pp.write(tmp, k);
+    if (n>0) n-=k;
+    if (k<lim) {  // c==-1
+      pp.write(-1);
       state=SEGEND;
       return false;
     }
-    if (n>0) --n;
   }
   return true;
 }
@@ -3257,6 +3295,34 @@ int ZPAQL::assemble() {
   int done=0;  // number of instructions assembled (0..hlen)
   int o=5;  // rcode output index, reserve space for jmp
 
+  // Code for the halt instruction when called by run(in, n): if more
+  // input is in batch[0..1], load the next byte into a and jump back to
+  // the first ZPAQL instruction without saving and restoring registers.
+  const int next=o;
+  int next_fixup=-1;  // where to store rel32 of jmp to the first instruction
+  if (S==8) {
+    put2l(0x48b9, &batch[0]); // mov rcx, &batch
+    put3(0x488b01);           // mov rax, [rcx]
+    put4(0x483b4108);         // cmp rax, [rcx+8]
+    put2(0x730e);             // jae L1
+    put3(0x0fb610);           // movzx edx, byte [rax]
+    put3(0x48ffc0);           // inc rax
+    put3(0x488901);           // mov [rcx], rax
+    put1(0xe9);               // jmp near first instruction
+  }
+  else {
+    put2a(0x8b0d, &batch[0]); // mov ecx, [batch]
+    put2a(0x3b0d, &batch[1]); // cmp ecx, [batch+4]
+    put2(0x730f);             // jae L1
+    put3(0x0fb611);           // movzx edx, byte [ecx]
+    put1(0x41);               // inc ecx
+    put2a(0x890d, &batch[0]); // mov [batch], ecx
+    put1(0xe9);               // jmp near first instruction
+  }
+  next_fixup=o;
+  put4(0);                    // (fixed up at the end)
+  put2(0x31c0);               // L1: xor eax, eax ; return 0
+
   // Code for the halt instruction (restore registers and return)
   const int halt=o;
   if (S==8) {
@@ -3270,6 +3336,8 @@ int ZPAQL::assemble() {
     put2(0x8929);             // mov [rcx], ebp
     put2l(0x48b9, &f);        // mov rcx, f
     put2(0x8919);             // mov [rcx], ebx
+    put2l(0x48b9, &bufptr);   // mov rcx, &bufptr
+    put3(0x448901);           // mov [rcx], r8d
     put4(0x4883c408);         // add rsp, 8
     put2(0x415f);             // pop r15
     put2(0x415e);             // pop r14
@@ -3294,7 +3362,9 @@ int ZPAQL::assemble() {
   // Store a=edx at outbuf[bufptr++]. If full, call flush1().
   const int outlabel=o;
   if (S==8) {
-    put2l(0x48b8, &outbuf[0]);// mov rax, outbuf.p
+    put2l(0x49ba, &bufptr);   // mov r10, &bufptr
+    put3(0x458902);           // mov [r10], r8d
+/*    put2l(0x48b8, &outbuf[0]);// mov rax, outbuf.p
     put2l(0x49ba, &bufptr);   // mov r10, &bufptr
     put3(0x418b0a);           // mov rcx, [r10]
     put3(0x881408);           // mov [rax+rcx], dl
@@ -3304,7 +3374,7 @@ int ZPAQL::assemble() {
     put2(0x7403);             // jz L1
     put2(0x31c0);             // xor eax, eax
     put1(0xc3);               // ret
-
+*/
     put1(0x55);               // L1: push rbp ; call flush1(this)
     put1(0x57);               // push rdi
     put1(0x56);               // push rsi
@@ -3324,6 +3394,7 @@ int ZPAQL::assemble() {
     put1(0x5e);               // pop rsi
     put1(0x5f);               // pop rdi
     put1(0x5d);               // pop rbp
+    put3(0x4531c0);           // xor r8d, r8d ; bufptr=0 after flush
   }
   else {
     put1a(0xb8, &outbuf[0]);  // mov eax, outbuf.p
@@ -3427,6 +3498,8 @@ int ZPAQL::assemble() {
     put2(0x8b28);      // mov ebp, [rax]
     put2l(0x48b8, &f); // mov rax, f
     put2(0x8b18);      // mov ebx, [rax]
+    put2l(0x48b8, &bufptr); // mov rax, &bufptr
+    put3(0x448b00);    // mov r8d, [rax]
     put2l(0x49bc, &h[0]);   // mov r12, h
     put2l(0x49bd, &outbuf[0]); // mov r13, outbuf.p
     put2l(0x49be, &r[0]);   // mov r14, r
@@ -3635,14 +3708,27 @@ int ZPAQL::assemble() {
           case 7:  // special
             switch(op) {
               case 56: // halt
-                put2(0x31c0);             // xor eax, eax  ; return 0
+                put1a(0xe9, next-o-4);    // jmp near next (or halt)
+                /*put2(0x31c0);             // xor eax, eax  ; return 0
                 put1a(0xe9, halt-o-4);    // jmp near halt
+                */
                 break;
               case 57:  // out
+                if (S==8) {
+                  put4(0x43885405); put1(0x00); // mov [r13+r8], dl
+                  put3(0x41ffc0);           // inc r8d
+                  put3(0x4181f8); puta(outbuf.size()); // cmp r8d, size
+                  put2(0x750e);             // jne L1
+                  put1a(0xe8, outlabel-o-4);// call outlabel ; flush
+                  put3(0x83f800);           // cmp eax, 0 ; error code
+                  put2(0x0f85); puta(halt-o-4); // jne near halt ; L1:
+                }
+                else {
                 put1a(0xe8, outlabel-o-4);// call outlabel
                 put3(0x83f800);           // cmp eax, 0  ; returned error code
                 put2(0x7405);             // je L1:
                 put1a(0xe9, halt-o-4);    // jmp near halt ; L1:
+                }
                 break;
               case 59:  // hash: a = (a + *b + 512) * 773
                 put3a(0x8d8410, 512);     // lea edx, [eax+edx+512]
@@ -3852,6 +3938,10 @@ int ZPAQL::assemble() {
       else assert(false);  // not a x86 jump
     }
   }
+
+  // Batch loop in next: jump to the first instruction
+  o=next_fixup;
+  put4r(U32(it[0]-(next_fixup+4)));
 
   // Jump to start
   o=0;
@@ -4375,6 +4465,9 @@ int Predictor::assemble_p() {
         // cr.ht[cr.c+(hmap4&15)]=st.next(cr.cxt, y);
 
         // update bit history bh to next(bh,y=ebp) in ht[c+(hmap4&15)]
+#ifdef DEBUG
+        if (off(hmap4)>127) error("JIT: hmap4 offset must fit in disp8");
+#endif
         put3(0x8b4700+off(hmap4));     // mov eax, [edi+&hmap4]
         put3(0x83e00f);                // and eax, 15
         put2a(0x0387, offc(c));        // add eax [edi+&c] ; cxt
@@ -4780,6 +4873,28 @@ void ZPAQL::run(U32 input) {
   else libzpaq::error("ZPAQL execution error");
 #endif
 }
+
+// Run once for each byte of in[0..n-1], same as calling run(in[i]).
+void ZPAQL::run(const U8* in, int n) {
+  if (n<=0) return;
+#ifdef NOJIT
+  for (int i=0; i<n; ++i) run0(in[i]);
+#else
+  if (!rcode) run(U32(in[0])), ++in, --n;  // assembles the code
+  if (n<=0) return;
+  batch[0]=in+1;
+  batch[1]=in+n;
+  a=in[0];
+  const U32 rc=((int(*)())(&rcode[0]))();
+  batch[0]=batch[1]=0;
+  if (rc==0) return;
+  else if (rc==1) libzpaq::error("Bad ZPAQL opcode");
+  else if (rc==2) libzpaq::error("Out of memory");
+  else if (rc==3) libzpaq::error("Write error");
+  else libzpaq::error("ZPAQL execution error");
+#endif
+}
+
 
 ////////////////////////// divsufsort ///////////////////////////////
 
